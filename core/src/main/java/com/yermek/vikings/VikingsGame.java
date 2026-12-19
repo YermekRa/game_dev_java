@@ -1,6 +1,7 @@
 package com.yermek.vikings;
 
 import com.badlogic.gdx.Game;
+import com.badlogic.gdx.Screen;
 import com.yermek.vikings.screens.GameScreen;
 
 /**
@@ -13,7 +14,14 @@ public class VikingsGame extends Game {
 
     @Override
     public void create() {
-        setScreen(new GameScreen());
+        startLevel();
+    }
+
+    /** Начать уровень заново: всё (стены, ворота, герои) возвращается как было. */
+    public void startLevel() {
+        Screen old = getScreen();
+        setScreen(new GameScreen(this));
+        if (old != null) old.dispose();
     }
 
     @Override

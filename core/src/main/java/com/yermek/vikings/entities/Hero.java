@@ -3,12 +3,14 @@ package com.yermek.vikings.entities;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Rectangle;
 import com.yermek.vikings.world.CollisionMap;
+import com.yermek.vikings.world.GameWorld;
 
 /**
- * Герой-платформер: бег, прыжок, гравитация и столкновения с клетками карты.
+ * Общий предок всех героев: бег, прыжок, гравитация и столкновения с клетками карты.
  *
  * <p>Как это работает за один кадр ({@link #update}):
  * <ol>
+ *   <li>Герой обновляет свою способность ({@link #updateAbility}).</li>
  *   <li>По нажатым клавишам меняем скорость (разгон, торможение, прыжок).</li>
  *   <li>Добавляем гравитацию к вертикальной скорости.</li>
  *   <li>Двигаем героя сначала по X и выталкиваем из стен,
@@ -17,22 +19,21 @@ import com.yermek.vikings.world.CollisionMap;
  *       не застревать в углах.</li>
  * </ol>
  *
+ * <p>Наследники ({@link Erik}, {@link Baleog}, {@link Olaf}) меняют параметры
+ * через методы вроде {@link #jumpSpeed()} и добавляют способности,
+ * переопределяя «крючки» ({@link #updateAbility}, {@link #breakWall}, {@link #getPlatform}).
+ *
  * <p>Позиция героя — левый нижний угол его прямоугольника, в пикселях мира.
- * В шаге 2 этот класс станет общим предком для трёх героев.
  */
-public class Hero {
+public abstract class Hero {
 
-    // Размер героя в пикселях (клетка 32×32, герой чуть уже клетки и выше её).
-    public static final float WIDTH = 22f;
     public static final float HEIGHT = 40f;
 
-    // Параметры «ощущения» управления. Их удобно подбирать, играя.
-    static final float RUN_SPEED = 170f;        // макс. скорость бега, пикс/с
+    // Общие параметры управления. Скорость бега и прыжка у каждого героя своя.
     static final float RUN_ACCEL = 1400f;       // разгон на земле, пикс/с²
     static final float AIR_ACCEL = 900f;        // разгон в воздухе (управление слабее)
     static final float FRICTION = 1800f;        // торможение, когда клавиши отпущены
     static final float GRAVITY = 1500f;         // ускорение свободного падения, пикс/с²
-    static final float JUMP_SPEED = 520f;       // начальная скорость прыжка (≈ 2.8 клетки)
     static final float MAX_FALL_SPEED = 700f;   // ограничение скорости падения
     static final float JUMP_CUT = 0.45f;        // потолок скорости взлёта, если прыжок отпущен рано
     static final float COYOTE_TIME = 0.08f;     // можно прыгнуть чуть позже, чем сошёл с края
@@ -41,21 +42,59 @@ public class Hero {
     /** Маленький зазор, чтобы край героя, лежащий ровно на границе клетки, не задевал соседнюю. */
     private static final float EPS = 0.001f;
 
-    private final CollisionMap map;
-    private final Rectangle bounds = new Rectangle(0, 0, WIDTH, HEIGHT);
+    protected final GameWorld world;
+    protected final CollisionMap map;
+    protected final Rectangle bounds;
 
-    private float velocityX;
-    private float velocityY;
-    private boolean onGround;
-    private boolean facingRight = true;
+    protected float velocityX;
+    protected float velocityY;
+    protected boolean onGround;
+    protected boolean facingRight = true;
 
     private float timeSinceGrounded = Float.MAX_VALUE;
     private float timeSinceJumpPressed = Float.MAX_VALUE;
 
-    public Hero(CollisionMap map, float x, float y) {
-        this.map = map;
-        bounds.setPosition(x, y);
+    protected Hero(GameWorld world, float x, float y, float width) {
+        this.world = world;
+        this.map = world.getMap();
+        this.bounds = new Rectangle(x, y, width, HEIGHT);
     }
+
+    /** Имя героя для подсказок на экране. */
+    public abstract String getName();
+
+    /** Подсказка, какие клавиши что делают у этого героя. */
+    public abstract String getAbilityHint();
+
+    /** Максимальная скорость бега, пикс/с. */
+    protected float runSpeed() { return 170f; }
+
+    /** Начальная скорость прыжка. Высота прыжка ≈ jumpSpeed² / (2 · GRAVITY). */
+    protected float jumpSpeed() { return 520f; }
+
+    /** Максимальная скорость падения. Олаф со щитом над головой падает медленно. */
+    protected float maxFallSpeed() { return MAX_FALL_SPEED; }
+
+    /** Обновить способность героя. Вызывается в начале каждого шага физики. */
+    protected void updateAbility(float dt, HeroInput input, boolean actionPressed, boolean action2Pressed) { }
+
+    /** Если true, бег не управляется клавишами (например, во время тарана). */
+    protected boolean isHorizontalLocked() { return false; }
+
+    /**
+     * Герой упёрся в стену в столбце {@code col}. Можно попробовать её сломать.
+     * Верните true, если что-то сломали; тогда физика проверит столбец ещё раз.
+     */
+    protected boolean breakWall(int col, int fromRow, int toRow) { return false; }
+
+    /** Вызывается, когда герой упёрся в стену и остановился. */
+    protected void onWallBlocked() { }
+
+    /**
+     * Площадка, на которую могут встать другие герои (поднятый щит Олафа),
+     * или null, если её нет.
+     */
+    public Rectangle getPlatform() { return null; }
 
     /**
      * Обновить героя на {@code delta} секунд.
@@ -65,24 +104,37 @@ public class Hero {
     public void update(float delta, HeroInput input) {
         final float maxStep = 1f / 60f;
         boolean jumpPressed = input.jumpPressed();
+        boolean actionPressed = input.actionPressed();
+        boolean action2Pressed = input.action2Pressed();
         while (delta > 0f) {
             float step = Math.min(delta, maxStep);
-            step(step, input, jumpPressed);
-            jumpPressed = false; // нажатие засчитываем один раз
+            step(step, input, jumpPressed, actionPressed, action2Pressed);
+            // нажатия засчитываем один раз
+            jumpPressed = false;
+            actionPressed = false;
+            action2Pressed = false;
             delta -= step;
         }
     }
 
-    private void step(float dt, HeroInput input, boolean jumpPressed) {
-        // --- 1. Горизонтальная скорость ---
+    private void step(float dt, HeroInput input, boolean jumpPressed,
+                      boolean actionPressed, boolean action2Pressed) {
         int direction = (input.right() ? 1 : 0) - (input.left() ? 1 : 0);
-        if (direction != 0) {
+        if (direction != 0 && !isHorizontalLocked()) {
             facingRight = direction > 0;
-            float accel = onGround ? RUN_ACCEL : AIR_ACCEL;
-            velocityX = approach(velocityX, direction * RUN_SPEED, accel * dt);
-        } else {
-            float decel = onGround ? FRICTION : AIR_ACCEL * 0.5f;
-            velocityX = approach(velocityX, 0f, decel * dt);
+        }
+
+        updateAbility(dt, input, actionPressed, action2Pressed);
+
+        // --- 1. Горизонтальная скорость ---
+        if (!isHorizontalLocked()) {
+            if (direction != 0) {
+                float accel = onGround ? RUN_ACCEL : AIR_ACCEL;
+                velocityX = approach(velocityX, direction * runSpeed(), accel * dt);
+            } else {
+                float decel = onGround ? FRICTION : AIR_ACCEL * 0.5f;
+                velocityX = approach(velocityX, 0f, decel * dt);
+            }
         }
 
         // --- 2. Прыжок ---
@@ -92,18 +144,18 @@ public class Hero {
         boolean canJump = timeSinceGrounded <= COYOTE_TIME;
         boolean wantsJump = timeSinceJumpPressed <= JUMP_BUFFER;
         if (canJump && wantsJump) {
-            velocityY = JUMP_SPEED;
+            velocityY = jumpSpeed();
             onGround = false;
             timeSinceGrounded = Float.MAX_VALUE;
             timeSinceJumpPressed = Float.MAX_VALUE;
         }
         // Отпустил прыжок, пока летит вверх: прыжок получается ниже.
         if (!input.jumpHeld()) {
-            velocityY = Math.min(velocityY, JUMP_SPEED * JUMP_CUT);
+            velocityY = Math.min(velocityY, jumpSpeed() * JUMP_CUT);
         }
 
         // --- 3. Гравитация ---
-        velocityY = Math.max(velocityY - GRAVITY * dt, -MAX_FALL_SPEED);
+        velocityY = Math.max(velocityY - GRAVITY * dt, -maxFallSpeed());
 
         // --- 4. Движение и столкновения, по одной оси за раз ---
         moveX(velocityX * dt);
@@ -118,23 +170,23 @@ public class Hero {
         int bottomRow = tile(bounds.y, ts);
         int topRow = tile(bounds.y + bounds.height - EPS, ts);
 
-        if (dx > 0f) {
-            int col = tile(bounds.x + bounds.width - EPS, ts);
-            if (anySolidInColumn(col, bottomRow, topRow)) {
-                bounds.x = col * ts - bounds.width; // прижали к левой грани стены
-                velocityX = 0f;
-            }
-        } else {
-            int col = tile(bounds.x, ts);
-            if (anySolidInColumn(col, bottomRow, topRow)) {
-                bounds.x = (col + 1) * ts; // прижали к правой грани стены
-                velocityX = 0f;
-            }
+        int col = dx > 0f ? tile(bounds.x + bounds.width - EPS, ts) : tile(bounds.x, ts);
+        if (!anySolidInColumn(col, bottomRow, topRow)) return;
+        if (breakWall(col, bottomRow, topRow) && !anySolidInColumn(col, bottomRow, topRow)) {
+            return; // стену пробили, едем дальше
         }
+        if (dx > 0f) {
+            bounds.x = col * ts - bounds.width; // прижали к левой грани стены
+        } else {
+            bounds.x = (col + 1) * ts; // прижали к правой грани стены
+        }
+        velocityX = 0f;
+        onWallBlocked();
     }
 
     private void moveY(float dy) {
         if (dy == 0f) return;
+        float previousBottom = bounds.y;
         bounds.y += dy;
         float ts = map.getTileSize();
         int leftCol = tile(bounds.x, ts);
@@ -146,14 +198,31 @@ public class Hero {
                 bounds.y = row * ts - bounds.height; // ударился головой о потолок
                 velocityY = 0f;
             }
-        } else {
-            int row = tile(bounds.y, ts);
-            if (anySolidInRow(row, leftCol, rightCol)) {
-                bounds.y = (row + 1) * ts; // встал на пол
-                velocityY = 0f;
-                onGround = true;
+            return;
+        }
+
+        int row = tile(bounds.y, ts);
+        if (anySolidInRow(row, leftCol, rightCol)) {
+            land((row + 1) * ts); // встал на пол
+            return;
+        }
+        // Площадки других героев: встать можно, только если падаешь на них сверху.
+        for (Rectangle platform : world.getPlatformsFor(this)) {
+            float top = platform.y + platform.height;
+            boolean wasAbove = previousBottom >= top - EPS;
+            boolean overlapsX = bounds.x < platform.x + platform.width
+                    && bounds.x + bounds.width > platform.x;
+            if (wasAbove && bounds.y < top && overlapsX) {
+                land(top);
+                return;
             }
         }
+    }
+
+    private void land(float groundY) {
+        bounds.y = groundY;
+        velocityY = 0f;
+        onGround = true;
     }
 
     private boolean anySolidInColumn(int col, int fromRow, int toRow) {
@@ -171,7 +240,7 @@ public class Hero {
     }
 
     /** Номер клетки, в которую попадает координата. */
-    private static int tile(float coord, float tileSize) {
+    protected static int tile(float coord, float tileSize) {
         return MathUtils.floor(coord / tileSize);
     }
 
@@ -183,6 +252,7 @@ public class Hero {
 
     public float getX() { return bounds.x; }
     public float getY() { return bounds.y; }
+    public float getWidth() { return bounds.width; }
     public float getCenterX() { return bounds.x + bounds.width / 2f; }
     public float getCenterY() { return bounds.y + bounds.height / 2f; }
     public float getVelocityX() { return velocityX; }

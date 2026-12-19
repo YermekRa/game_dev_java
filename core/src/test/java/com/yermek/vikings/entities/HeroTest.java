@@ -4,46 +4,39 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yermek.vikings.world.CollisionMap;
+import com.yermek.vikings.world.GameWorld;
+import com.yermek.vikings.world.GridMap;
 import org.junit.jupiter.api.Test;
 
 /**
- * Тесты физики героя на маленьких картах из строк. Графика не нужна:
- * герой знает о мире только через {@link CollisionMap}.
+ * Тесты общей физики героя на маленьких картах из строк. Графика не нужна:
+ * герой знает о мире только через карту клеток.
  */
 class HeroTest {
 
-    private static final float DT = 1f / 60f;
-    private static final HeroInput RIGHT = new HeroInput(false, true, false, false);
-    private static final HeroInput LEFT = new HeroInput(true, false, false, false);
-    private static final HeroInput JUMP = new HeroInput(false, false, true, true);
-    private static final HeroInput HOLD_JUMP = new HeroInput(false, false, false, true);
+    static final float DT = 1f / 60f;
+    static final HeroInput RIGHT = new HeroInput(false, true, false, false);
+    static final HeroInput LEFT = new HeroInput(true, false, false, false);
+    static final HeroInput JUMP = new HeroInput(false, false, true, true);
+    static final HeroInput HOLD_JUMP = new HeroInput(false, false, false, true);
 
-    /** Карта из строк: '#' — стена, верхняя строка — верх карты. Клетка 32 px. */
-    private static CollisionMap grid(String... rows) {
-        return new CollisionMap() {
-            public float getTileSize() { return 32f; }
-            public int getWidthInTiles() { return rows[0].length(); }
-            public int getHeightInTiles() { return rows.length; }
-            public boolean isSolid(int x, int y) {
-                if (x < 0 || x >= rows[0].length()) return true;
-                if (y < 0 || y >= rows.length) return false;
-                return rows[rows.length - 1 - y].charAt(x) == '#';
-            }
-        };
+    /** Мир с одним «обычным» героем (у Балеога стандартные бег и прыжок). */
+    private static Hero hero(float x, float y, String... rows) {
+        GameWorld world = new GameWorld(new GridMap(rows));
+        return world.addHero(new Baleog(world, x, y));
     }
 
-    private static void run(Hero hero, HeroInput input, float seconds) {
+    static void run(Hero hero, HeroInput input, float seconds) {
         for (float t = 0; t < seconds; t += DT) hero.update(DT, input);
     }
 
     @Test
     void fallsAndLandsOnFloor() {
-        Hero hero = new Hero(grid(
+        Hero hero = hero(40, 90,
                 "......",
                 "......",
                 "......",
-                "######"), 40, 90);
+                "######");
         run(hero, HeroInput.NONE, 1f);
         assertTrue(hero.isOnGround());
         assertEquals(32f, hero.getY(), 0.001f);
@@ -52,31 +45,25 @@ class HeroTest {
 
     @Test
     void stopsAtWall() {
-        Hero hero = new Hero(grid(
+        Hero hero = hero(32, 32,
                 "......#",
                 "......#",
-                "#######"), 32, 32);
+                "#######");
         run(hero, RIGHT, 3f);
-        assertEquals(6 * 32f - Hero.WIDTH, hero.getX(), 0.001f);
+        assertEquals(6 * 32f - hero.getWidth(), hero.getX(), 0.001f);
         assertTrue(hero.isOnGround());
     }
 
     @Test
     void cannotLeaveMapToTheLeft() {
-        Hero hero = new Hero(grid("....", "####"), 40, 32);
+        Hero hero = hero(40, 32, "....", "####");
         run(hero, LEFT, 2f);
         assertEquals(0f, hero.getX(), 0.001f);
     }
 
     @Test
     void jumpReachesAboutThreeTilesAndLandsAgain() {
-        Hero hero = new Hero(grid(
-                "....",
-                "....",
-                "....",
-                "....",
-                "....",
-                "####"), 40, 32);
+        Hero hero = hero(40, 32, "....", "....", "....", "....", "....", "####");
         run(hero, HeroInput.NONE, 0.2f);
         hero.update(DT, JUMP);
         float maxY = hero.getY();
@@ -91,7 +78,7 @@ class HeroTest {
 
     @Test
     void releasingJumpEarlyGivesLowerJump() {
-        Hero hero = new Hero(grid("....", "....", "....", "....", "####"), 40, 32);
+        Hero hero = hero(40, 32, "....", "....", "....", "....", "####");
         run(hero, HeroInput.NONE, 0.2f);
         hero.update(DT, JUMP);
         float maxY = hero.getY();
@@ -104,11 +91,11 @@ class HeroTest {
 
     @Test
     void headBumpsCeiling() {
-        Hero hero = new Hero(grid(
+        Hero hero = hero(40, 32,
                 "####",
                 "....",
                 "....",
-                "####"), 40, 32);
+                "####");
         run(hero, HeroInput.NONE, 0.2f);
         hero.update(DT, JUMP);
         float maxTop = 0;
@@ -122,7 +109,7 @@ class HeroTest {
 
     @Test
     void cannotDoubleJumpInAir() {
-        Hero hero = new Hero(grid("....", "....", "....", "....", "####"), 40, 32);
+        Hero hero = hero(40, 32, "....", "....", "....", "....", "####");
         run(hero, HeroInput.NONE, 0.2f);
         hero.update(DT, JUMP);
         run(hero, HOLD_JUMP, 0.15f);
