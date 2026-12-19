@@ -1,0 +1,14 @@
+// Общие настройки для всех модулей проекта.
+subprojects {
+    apply plugin: 'java'
+
+    repositories {
+        mavenCentral()
+    }
+
+    // Собираем под Java 17, чтобы проект запускался на любом современном JDK.
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = 17
+    }
+}

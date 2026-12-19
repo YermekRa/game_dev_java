@@ -1,0 +1,34 @@
+// lwjgl3: запуск игры на ПК (Windows, Linux, macOS).
+apply plugin: 'application'
+
+application {
+    mainClass = 'com.yermek.vikings.lwjgl3.Lwjgl3Launcher'
+}
+
+// Папка assets попадает в classpath, поэтому игра найдёт карты и спрайты
+// и при запуске из IDE, и из собранного jar.
+sourceSets.main.resources.srcDirs += [rootProject.file('assets').path]
+
+dependencies {
+    implementation project(':core')
+    implementation "com.badlogicgames.gdx:gdx-backend-lwjgl3:$gdxVersion"
+    implementation "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
+}
+
+run {
+    workingDir = rootProject.file('assets')
+    // На macOS LWJGL требует запуска в главном потоке.
+    if (System.getProperty('os.name').toLowerCase().contains('mac')) {
+        jvmArgs += '-XstartOnFirstThread'
+    }
+}
+
+// Собрать один запускаемый jar: gradlew lwjgl3:dist
+tasks.register('dist', Jar) {
+    archiveBaseName = 'lost-heroes'
+    manifest { attributes 'Main-Class': application.mainClass }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    dependsOn configurations.runtimeClasspath
+    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
+    with jar
+}

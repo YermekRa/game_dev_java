@@ -1,0 +1,10 @@
+.gradle/
+build/
+out/
+bin/
+*.class
+.idea/
+*.iml
+.vscode/
+.DS_Store
+*.tiled-session
